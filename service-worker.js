@@ -9,6 +9,7 @@ const SHELL_ASSETS = [
   '/login.js',
   '/firebase-config.js',
   '/firebase-store.js',
+  '/customer-utils.js',
   '/sw-register.js',
   '/favicon.svg',
   '/manifest.webmanifest'

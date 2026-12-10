@@ -23,6 +23,10 @@ The project is configured to deploy to the Firebase project `p-daftar`. The firs
 
 Firebase Spark includes free Hosting, Authentication, and Firestore usage within their published limits. This app stores each shop's ledger in one Firestore document and stops saves before the document reaches Firestore's size limit; export old data regularly and remove old records if a shop's ledger grows large.
 
+## Customer records
+
+Open a customer's profile to edit their name or phone number. When adding or editing a customer, the app warns if the normalized name or phone number is already in use; you can cancel or confirm that the customer should remain a separate record.
+
 ## Offline use
 
 The app caches its pages and libraries and keeps a local copy of the signed-in shop's ledger on that browser. Sign in and open the ledger while online before relying on offline use. Once the offline page has been installed by the browser, the same account can view and edit that ledger on the same device without a connection. Local edits are queued and sent to Firestore when the connection returns.

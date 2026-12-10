@@ -875,6 +875,28 @@
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
 
+      function confirmCustomerDuplicate(name, phone, excludedId) {
+        const duplicate = window.qdCustomerUtils.findDuplicateCustomer(
+          state.data.customers,
+          name,
+          phone,
+          excludedId
+        );
+        if (!duplicate) return true;
+
+        const reason = duplicate.sameName && duplicate.samePhone
+          ? 'shu ism va telefon raqami bilan mijoz bor'
+          : duplicate.samePhone
+            ? 'shu telefon raqami boshqa mijozda bor'
+            : 'shu ism bilan mijoz bor';
+        const phoneNote = duplicate.samePhone
+          ? 'Mavjud mijozni tanlasangiz, uning qarzlari bitta tarixda saqlanadi. '
+          : '';
+        return window.confirm(
+          `Ogohlantirish: ${reason} (${duplicate.customer.name}). ${phoneNote}Yangi mijoz sifatida davom etasizmi?`
+        );
+      }
+
       function openModal(id) {
         document.getElementById(id).classList.remove('hidden');
       }
@@ -904,6 +926,17 @@
           document.getElementById('debtModalTitle').textContent = 'Yangi qarz yozish';
         }
         openModal('debtModal');
+      }
+
+      function openCustomerEditModal() {
+        const customer = state.data.customers.find(item => item.id === state.activeProfileCustomerId);
+        if (!customer) return;
+        document.getElementById('customerEditId').value = customer.id;
+        document.getElementById('customerEditName').value = customer.name;
+        document.getElementById('customerEditPhone').value = customer.phone || '';
+        document.getElementById('customerEditError').classList.add('hidden');
+        openModal('customerEditModal');
+        document.getElementById('customerEditName').focus();
       }
 
       function openPaymentModal(customerId, targetDebtId) {
@@ -1190,8 +1223,29 @@
       document.getElementById('profBtnPay').addEventListener('click', () => {
         openPaymentModal(state.activeProfileCustomerId, null);
       });
+      document.getElementById('profBtnEditCustomer').addEventListener('click', openCustomerEditModal);
       document.getElementById('profBtnCopySms').addEventListener('click', () => {
         sendSmsReminder(state.activeProfileCustomerId);
+      });
+      document.getElementById('customerEditForm').addEventListener('submit', event => {
+        event.preventDefault();
+        const id = document.getElementById('customerEditId').value;
+        const customer = state.data.customers.find(item => item.id === id);
+        const name = document.getElementById('customerEditName').value.trim();
+        const phone = document.getElementById('customerEditPhone').value.trim();
+        const error = document.getElementById('customerEditError');
+        if (!customer) return;
+        if (!name) {
+          error.textContent = 'Mijoz ismini kiriting.';
+          error.classList.remove('hidden');
+          return;
+        }
+        if (!confirmCustomerDuplicate(name, phone, id)) return;
+        customer.name = name;
+        customer.phone = phone;
+        closeModal('customerEditModal');
+        renderAll();
+        saveWithToast('Mijoz ma’lumotlari yangilandi');
       });
       document.getElementById('profBtnDeleteCustomer').addEventListener('click', () => {
         const cid = state.activeProfileCustomerId;
@@ -1284,6 +1338,7 @@
             errEl.classList.remove('hidden');
             return;
           }
+          if (!confirmCustomerDuplicate(name, phone, null)) return;
           customer = { id: uid('c'), name, phone, transactions: [] };
           state.data.customers.unshift(customer);
         } else {
