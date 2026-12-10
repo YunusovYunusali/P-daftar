@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daftarga kirish — Qarz Daftar</title>
+  <link rel="stylesheet" href="/main.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="login-layout">
+    <section class="brand-panel" aria-label="Qarz Daftar haqida">
+      <div class="brand">
+        <span class="brand-icon">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M5 4h14v16H6a2 2 0 0 1 0-4h13M5 4a1 1 0 0 0-1 1v13M8 8h7M8 11h5"/>
+          </svg>
+        </span>
+        <div>
+          <strong>Qarz Daftar<span class="accent">.</span></strong>
+          <p>Raqamli daftar</p>
+        </div>
+      </div>
+
+      <div class="brand-story">
+        <span class="eyebrow">MOLIYAVIY NAZORAT</span>
+        <h2>Qarz va to‘lovlar,<br><span class="accent">bir joyda.</span></h2>
+        <p>Kim qancha qarzdor va qachon to‘lashi kerakligini bir qarashda ko‘ring.</p>
+        <div class="art" aria-hidden="true">
+          <svg viewBox="0 0 400 250" fill="none">
+            <ellipse cx="200" cy="125" rx="170" ry="71" transform="rotate(-15 200 125)"
+              stroke="#9cb786" stroke-dasharray="4 6"/>
+            <g transform="rotate(-12 200 125)" stroke="#27402b" stroke-width="2">
+              <rect x="146" y="51" width="123" height="158" rx="16" fill="#8db24d"/>
+              <rect x="136" y="43" width="123" height="158" rx="16" fill="#dcf49a"/>
+              <path d="M158 43v158M129 74h17m-17 37h17m-17 37h17M177 74h58m-58 13h40"
+                stroke-linecap="round"/>
+              <rect x="177" y="108" width="58" height="39" rx="7" fill="#efffb9"/>
+              <path d="M186 130h9l7-9 9 14 8-9h6" stroke-linecap="round"/>
+            </g>
+            <circle cx="258" cy="175" r="27" fill="#efffb9" stroke="#27402b" stroke-width="2"/>
+            <path d="m246 175 8 8 16-18" stroke="#27402b" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M78 75v18m-9-9h18m244 65v18m-9-9h18" stroke="#dcf49a" stroke-linecap="round"/>
+          </svg>
+        </div>
+      </div>
+
+      <p class="brand-footer">Qarz va to‘lovlar hisobi</p>
+    </section>
+
+    <section class="form-panel" aria-labelledby="login-title">
+      <div class="login-card">
+        <span class="lock-icon">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <rect x="5" y="10" width="14" height="11" rx="2"/>
+            <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>
+          </svg>
+        </span>
+        <p class="eyebrow">ISH MAYDONI</p>
+        <h1 id="login-title">Daftarga kirish</h1>
+        <p id="loginIntro" class="intro">Magaziningizga kirish yoki yangi magazin ochish uchun tanlang.</p>
+
+        <div id="authTabs" class="auth-tabs" role="tablist" aria-label="Hisob amallari">
+          <button type="button" class="auth-tab active" role="tab" aria-selected="true" data-auth-view="login">Kirish</button>
+          <button type="button" class="auth-tab" role="tab" aria-selected="false" data-auth-view="register">Ro‘yxatdan o‘tish</button>
+        </div>
+
+        <form id="loginForm">
+          <div class="field">
+            <label for="login">Login (5 ta raqam)</label>
+            <input id="login" name="login" type="text" inputmode="numeric" autocomplete="username"
+              pattern="[0-9]{5}" maxlength="5" title="Aynan 5 ta raqam kiriting"
+              placeholder="5 ta raqam kiriting" required>
+          </div>
+          <div class="field">
+            <label for="password">Parol (telefon raqami)</label>
+            <input id="password" name="password" type="password" inputmode="tel"
+              autocomplete="current-password" pattern="[0-9+() -]+" title="Telefon raqamingizni kiriting"
+              placeholder="+998 90 123 45 67" required>
+          </div>
+          <button type="submit">Kirish <span aria-hidden="true">→</span></button>
+        </form>
+
+        <form id="registerForm" class="hidden">
+          <div class="field">
+            <label for="shopName">Magazin nomi</label>
+            <input id="shopName" name="shopName" type="text" autocomplete="organization"
+              placeholder="Masalan: Baraka Market" required>
+          </div>
+          <div class="field">
+            <label for="ownerName">Egasi ismi</label>
+            <input id="ownerName" name="ownerName" type="text" autocomplete="name"
+              placeholder="Ism familiya" required>
+          </div>
+          <div class="field">
+            <label for="ownerPhone">Telefon raqami — doimiy parol</label>
+            <input id="ownerPhone" name="ownerPhone" type="tel" inputmode="tel" autocomplete="tel"
+              pattern="[0-9+() -]+" placeholder="+998 90 123 45 67" required>
+          </div>
+          <button type="submit">Yangi magazin ochish <span aria-hidden="true">→</span></button>
+          <p class="form-hint">Yangi magazinning ma’lumotlari boshqa magazinlardan alohida saqlanadi.</p>
+        </form>
+
+        <div id="authMessage" class="auth-message hidden" role="alert" aria-live="polite"></div>
+        <div id="createdCredentials" class="created-credentials hidden" role="status">
+          <h2>Magazin ochildi</h2>
+          <p>Egasi login: <strong id="createdLogin"></strong></p>
+          <p>Parol: <strong id="createdPassword"></strong></p>
+          <p class="form-hint">Loginni saqlab qo‘ying. Shu login orqali magaziningizga kirasiz.</p>
+          <button id="btnContinue" type="button">Magazinga o‘tish <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
