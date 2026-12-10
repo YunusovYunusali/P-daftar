@@ -24,6 +24,6 @@ Because the phone number is the permanent password, only invite people you trust
 
 ## Deploy to Render
 
-The `render.yaml` blueprint describes a Node web service and PostgreSQL database. Create a new Blueprint from a dedicated Git repository containing this project. Keep `SESSION_SECRET` private and do not commit `.env` files.
+The `render.yaml` blueprint describes a free Oregon Node web service and PostgreSQL database. It runs `npm install` / `npm run start`, checks `/healthz`, and deploys on commits. Create a new Blueprint from a dedicated Git repository containing this project. Keep `SESSION_SECRET` private and do not commit `.env` files.
 
 Free Render resources may sleep or have limited/temporary database storage. Check Render's current plan limits and arrange backups before using this for important business records.

@@ -406,6 +406,15 @@ app.patch('/api/helpers/:id', requireUser, requireOwner, async (req, res, next) 
   }
 });
 
+app.get('/healthz', async (req, res, next) => {
+  try {
+    await pool.query('SELECT 1');
+    res.status(200).json({ status: 'ok' });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get(['/', '/index.html'], async (req, res, next) => {
   const session = verifySession(cookieValue(req, 'qd_session'));
   if (!session) return res.sendFile(path.join(__dirname, 'login.html'));

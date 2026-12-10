@@ -3,8 +3,11 @@ services:
     name: qarz-daftari
     runtime: node
     plan: free
+    region: oregon
     buildCommand: npm install
-    startCommand: npm start
+    startCommand: npm run start
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
     envVars:
       - key: NODE_ENV
         value: production
@@ -18,5 +21,6 @@ services:
 databases:
   - name: qarz-daftari-db
     plan: free
+    region: oregon
     databaseName: qarzdaftari
     user: qarzdaftari
