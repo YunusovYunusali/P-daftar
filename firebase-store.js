@@ -1,10 +1,92 @@
 (() => {
   const config = window.QD_FIREBASE_CONFIG;
   const MAX_LEDGER_BYTES = 850 * 1024;
+  const OFFLINE_KEY_PREFIX = 'qd-offline-v1';
   let app;
   let auth;
   let db;
   let authReadyPromise;
+  let pendingSyncPromise;
+  let networkUnavailable = false;
+
+  function isOnline() {
+    return (typeof navigator === 'undefined' || navigator.onLine !== false) && !networkUnavailable;
+  }
+
+  function localKey(kind, uid, shopId) {
+    return `${OFFLINE_KEY_PREFIX}:${kind}:${encodeURIComponent(uid)}${shopId ? `:${encodeURIComponent(shopId)}` : ''}`;
+  }
+
+  function dispatchOfflineStatus(status, details) {
+    window.dispatchEvent(new CustomEvent('qd-offline-status', {
+      detail: Object.assign({ status }, details || {})
+    }));
+  }
+
+  function readOfflineValue(key) {
+    let raw;
+    try {
+      raw = window.localStorage.getItem(key);
+    } catch (error) {
+      console.error('Could not read the offline copy from this device:', error);
+      throw makeError('Qurilmadagi offline ma’lumotni o‘qib bo‘lmadi.', 500, 'offline/storage-unavailable');
+    }
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch (error) {
+      console.error('The offline copy on this device is invalid:', error);
+      throw makeError('Qurilmada saqlangan offline ma’lumot buzilgan. Ma’lumotni o‘chirmang; yordam so‘rang.', 500, 'offline/cache-corrupt');
+    }
+  }
+
+  function writeOfflineValue(key, value) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch (error) {
+      console.error('Could not save an offline copy on this device:', error);
+      throw makeError('Qurilmada offline saqlash uchun joy yetmadi yoki xotiraga ruxsat yo‘q.', 507, 'offline/storage-unavailable');
+    }
+  }
+
+  function cacheProfile(uid, profile) {
+    try {
+      writeOfflineValue(localKey('profile', uid), profile);
+      return true;
+    } catch (error) {
+      console.error('Offline profile caching failed:', error);
+      dispatchOfflineStatus('storage-error');
+      return false;
+    }
+  }
+
+  function ledgerCacheKey(uid, shopId) {
+    return localKey('ledger', uid, shopId);
+  }
+
+  function pendingLedgerKey(uid, shopId) {
+    return localKey('pending-ledger', uid, shopId);
+  }
+
+  function cacheLedger(uid, shopId, data, version) {
+    try {
+      writeOfflineValue(ledgerCacheKey(uid, shopId), { data, version });
+      return true;
+    } catch (error) {
+      console.error('Offline ledger caching failed:', error);
+      dispatchOfflineStatus('storage-error');
+      return false;
+    }
+  }
+
+  function isConnectivityError(error) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    const code = String(error && error.code || '').toLowerCase();
+    return code.includes('unavailable')
+      || code.includes('deadline-exceeded')
+      || code.includes('network-request-failed')
+      || /network|offline|failed to fetch/i.test(String(error && error.message || ''));
+  }
 
   function makeError(message, status, code) {
     const error = new Error(message);
@@ -109,8 +191,22 @@
   }
 
   async function getProfile(uid) {
-    const snapshot = await db.collection('users').doc(uid).get();
-    return snapshot.exists ? snapshot.data() : null;
+    const key = localKey('profile', uid);
+    const cachedProfile = readOfflineValue(key);
+    if (!isOnline()) {
+      if (cachedProfile) return cachedProfile;
+      throw makeError('Offline kirish uchun avval shu qurilmada internet orqali tizimga kiring.', 503, 'offline/profile-not-cached');
+    }
+    try {
+      const snapshot = await db.collection('users').doc(uid).get();
+      if (!snapshot.exists) return null;
+      const profile = snapshot.data();
+      cacheProfile(uid, profile);
+      return profile;
+    } catch (error) {
+      if (cachedProfile && isConnectivityError(error)) return cachedProfile;
+      throw error;
+    }
   }
 
   async function getCurrentUser() {
@@ -153,6 +249,9 @@
 
   async function signIn(login, password) {
     ensureReady();
+    if (!isOnline()) {
+      throw makeError('Yangi kirish uchun internet kerak. Offline rejimda faqat avval shu qurilmada kirilgan hisob ishlaydi.', 503, 'offline/sign-in-required');
+    }
     const code = normalizeLogin(login);
     const phone = normalizePhone(password);
     if (!/^\d{5}$/.test(code) || phone.length < 9 || phone.length > 15) {
@@ -242,36 +341,202 @@
   }
 
   async function loadLedger() {
-    const { profile } = await getCurrentUser();
-    const snapshot = await db.collection('shops').doc(profile.shopId).get();
-    if (!snapshot.exists) throw makeError('Do‘kon ma’lumoti topilmadi.', 404, 'firestore/shop-not-found');
-    const shop = snapshot.data();
-    return { data: shop.data, version: Number(shop.version) };
+    const { authUser, profile } = await getCurrentUser();
+    const cacheKey = ledgerCacheKey(authUser.uid, profile.shopId);
+    let pending = readOfflineValue(pendingLedgerKey(authUser.uid, profile.shopId));
+    if (pending && isOnline() && !pending.conflict) {
+      await syncPendingLedger(authUser, profile);
+      pending = readOfflineValue(pendingLedgerKey(authUser.uid, profile.shopId));
+    }
+    if (pending) {
+      dispatchOfflineStatus(pending.conflict ? 'conflict' : 'pending');
+      return {
+        data: pending.data,
+        version: Number(pending.localVersion),
+        pending: true,
+        conflict: Boolean(pending.conflict),
+        offline: !isOnline()
+      };
+    }
+
+    if (!isOnline()) {
+      const cached = readOfflineValue(cacheKey);
+      if (!cached) {
+        throw makeError('Bu qurilmada daftar nusxasi yo‘q. Internet bor paytda kirib, daftarni bir marta yuklab oling.', 503, 'offline/ledger-not-cached');
+      }
+      dispatchOfflineStatus('offline');
+      return { data: cached.data, version: Number(cached.version), offline: true };
+    }
+
+    try {
+      const snapshot = await db.collection('shops').doc(profile.shopId).get();
+      if (!snapshot.exists) throw makeError('Do‘kon ma’lumoti topilmadi.', 404, 'firestore/shop-not-found');
+      const shop = snapshot.data();
+      const version = Number(shop.version);
+      const cached = cacheLedger(authUser.uid, profile.shopId, shop.data, version);
+      dispatchOfflineStatus(cached ? 'online' : 'storage-error');
+      return { data: shop.data, version };
+    } catch (error) {
+      if (!isConnectivityError(error)) throw error;
+      const cached = readOfflineValue(cacheKey);
+      if (!cached) throw makeError('Internet bilan aloqa yo‘q va bu qurilmada daftar nusxasi saqlanmagan.', 503, 'offline/ledger-not-cached');
+      dispatchOfflineStatus('offline');
+      return { data: cached.data, version: Number(cached.version), offline: true };
+    }
   }
 
-  async function saveLedger(data, version) {
-    const { profile } = await getCurrentUser();
-    if (!validateLedgerData(data) || !Number.isSafeInteger(Number(version))) {
-      throw makeError('Saqlanadigan ma’lumot formati noto‘g‘ri.', 400, 'firestore/invalid-data');
+  function queueOfflineLedger(authUser, profile, data, version, previous) {
+    if (previous && Number(previous.localVersion) !== Number(version)) {
+      throw makeError('Offline daftar versiyasi mos kelmadi. Ma’lumot yo‘qolmasligi uchun sahifani yangilang.', 409, 'offline/version-conflict');
     }
-    validateLedgerSize(data);
-    const shopRef = db.collection('shops').doc(profile.shopId);
+    const queued = {
+      baseVersion: previous ? Number(previous.baseVersion) : Number(version),
+      localVersion: Number(version) + 1,
+      data,
+      conflict: Boolean(previous && previous.conflict)
+    };
+    writeOfflineValue(pendingLedgerKey(authUser.uid, profile.shopId), queued);
+    cacheLedger(authUser.uid, profile.shopId, data, queued.localVersion);
+    dispatchOfflineStatus(queued.conflict ? 'conflict' : 'pending');
+    return { version: queued.localVersion, pending: true, conflict: queued.conflict };
+  }
+
+  async function commitLedgerToCloud(shopId, data, version) {
+    const shopRef = db.collection('shops').doc(shopId);
     let result;
     await db.runTransaction(async transaction => {
       const snapshot = await transaction.get(shopRef);
       if (!snapshot.exists) throw makeError('Do‘kon ma’lumoti topilmadi.', 404, 'firestore/shop-not-found');
       const currentVersion = Number(snapshot.get('version'));
       if (currentVersion !== Number(version)) {
-        result = { conflict: true };
-        return;
+        throw makeError('Daftar boshqa foydalanuvchi tomonidan yangilangan. Sahifani yangilab qayta urinib ko‘ring.', 409, 'firestore/version-conflict');
       }
       result = { version: currentVersion + 1 };
       transaction.update(shopRef, { data, version: result.version });
     });
-    if (result && result.conflict) {
-      throw makeError('Daftar boshqa foydalanuvchi tomonidan yangilangan. Sahifani yangilab qayta urinib ko‘ring.', 409, 'firestore/version-conflict');
-    }
     return result;
+  }
+
+  async function syncPendingLedger(authUser, profile) {
+    if (!isOnline() || pendingSyncPromise) return pendingSyncPromise;
+    pendingSyncPromise = (async () => {
+      const key = pendingLedgerKey(authUser.uid, profile.shopId);
+      const pending = readOfflineValue(key);
+      if (!pending) {
+        dispatchOfflineStatus('online');
+        return null;
+      }
+      if (pending.conflict) {
+        dispatchOfflineStatus('conflict');
+        return { pending: true, conflict: true };
+      }
+
+      dispatchOfflineStatus('syncing');
+      try {
+        const shopRef = db.collection('shops').doc(profile.shopId);
+        let version;
+        await db.runTransaction(async transaction => {
+          const snapshot = await transaction.get(shopRef);
+          if (!snapshot.exists) throw makeError('Do‘kon ma’lumoti topilmadi.', 404, 'firestore/shop-not-found');
+          const currentVersion = Number(snapshot.get('version'));
+          if (currentVersion !== Number(pending.baseVersion)) {
+            const currentData = snapshot.get('data');
+            const alreadySynced = currentVersion === Number(pending.baseVersion) + 1
+              && JSON.stringify(currentData) === JSON.stringify(pending.data);
+            if (alreadySynced) {
+              version = currentVersion;
+              return;
+            }
+            throw makeError('Offline paytda boshqa qurilmada daftar o‘zgargan. Bu qurilmadagi nusxa saqlandi, lekin avtomatik birlashtirilmadi.', 409, 'offline/cloud-conflict');
+          }
+          version = currentVersion + 1;
+          transaction.update(shopRef, { data: pending.data, version });
+        });
+
+        const latestPending = readOfflineValue(key);
+        const changedDuringSync = latestPending
+          && (Number(latestPending.localVersion) !== Number(pending.localVersion)
+            || JSON.stringify(latestPending.data) !== JSON.stringify(pending.data));
+        if (changedDuringSync && !latestPending.conflict
+          && Number(latestPending.baseVersion) === Number(pending.baseVersion)) {
+          latestPending.baseVersion = version;
+          writeOfflineValue(key, latestPending);
+          cacheLedger(authUser.uid, profile.shopId, latestPending.data, latestPending.localVersion);
+          dispatchOfflineStatus('pending');
+          return { version, pending: true };
+        }
+        if (changedDuringSync) {
+          latestPending.conflict = true;
+          writeOfflineValue(key, latestPending);
+          dispatchOfflineStatus('conflict');
+          return { version, pending: true, conflict: true };
+        }
+
+        const cached = cacheLedger(authUser.uid, profile.shopId, pending.data, version);
+        if (!cached) return { version, pending: true };
+        window.localStorage.removeItem(key);
+        dispatchOfflineStatus('synced', { version });
+        return { version, pending: false };
+      } catch (error) {
+        if (error.code === 'offline/cloud-conflict') {
+          pending.conflict = true;
+          writeOfflineValue(key, pending);
+          dispatchOfflineStatus('conflict');
+        } else if (isConnectivityError(error)) {
+          dispatchOfflineStatus('pending');
+        } else {
+          console.error('Offline changes could not be synchronized:', error);
+          dispatchOfflineStatus('sync-error');
+        }
+        return { pending: true, conflict: Boolean(pending.conflict), error };
+      }
+    })();
+
+    try {
+      return await pendingSyncPromise;
+    } finally {
+      pendingSyncPromise = null;
+    }
+  }
+
+  async function saveLedger(data, version) {
+    const { authUser, profile } = await getCurrentUser();
+    if (!validateLedgerData(data) || !Number.isSafeInteger(Number(version))) {
+      throw makeError('Saqlanadigan ma’lumot formati noto‘g‘ri.', 400, 'firestore/invalid-data');
+    }
+    validateLedgerSize(data);
+
+    const pendingKey = pendingLedgerKey(authUser.uid, profile.shopId);
+    const pending = readOfflineValue(pendingKey);
+    if (pending || !isOnline()) {
+      const queued = queueOfflineLedger(authUser, profile, data, version, pending);
+      if (!isOnline() || queued.conflict) return queued;
+      await syncPendingLedger(authUser, profile);
+      let remaining = readOfflineValue(pendingKey);
+      if (remaining && !remaining.conflict && isOnline()) {
+        await syncPendingLedger(authUser, profile);
+        remaining = readOfflineValue(pendingKey);
+      }
+      if (remaining) return { version: Number(remaining.localVersion), pending: true, conflict: Boolean(remaining.conflict) };
+      const cached = readOfflineValue(ledgerCacheKey(authUser.uid, profile.shopId));
+      return { version: Number(cached.version), pending: false };
+    }
+
+    try {
+      const result = await commitLedgerToCloud(profile.shopId, data, version);
+      const cached = cacheLedger(authUser.uid, profile.shopId, data, result.version);
+      dispatchOfflineStatus(cached ? 'online' : 'storage-error');
+      return result;
+    } catch (error) {
+      if (!isConnectivityError(error)) throw error;
+      const queued = queueOfflineLedger(authUser, profile, data, version, null);
+      if (!isOnline()) return queued;
+      await syncPendingLedger(authUser, profile);
+      const remaining = readOfflineValue(pendingKey);
+      if (remaining) return { version: Number(remaining.localVersion), pending: true, conflict: Boolean(remaining.conflict) };
+      const cached = readOfflineValue(ledgerCacheKey(authUser.uid, profile.shopId));
+      return { version: Number(cached.version), pending: false };
+    }
   }
 
   async function listHelpers() {
@@ -369,6 +634,21 @@
     return { helper: { id: helper.uid, active: Boolean(active) } };
   }
 
+  async function syncPendingForCurrentUser() {
+    if (!auth || !isOnline()) return;
+    await waitForAuth();
+    const authUser = auth.currentUser;
+    if (!authUser) return;
+    const profile = await getProfile(authUser.uid);
+    if (!profile || !profile.active) {
+      dispatchOfflineStatus('sync-error', {
+        message: 'Hisob faol emas; offline nusxa shu qurilmada saqlangan, lekin Firebase’ga yuborilmadi.'
+      });
+      return;
+    }
+    await syncPendingLedger(authUser, profile);
+  }
+
   async function request(url, options) {
     ensureReady();
     const method = String(options.method || 'GET').toUpperCase();
@@ -405,6 +685,16 @@
     app = firebase.initializeApp(config);
     auth = app.auth();
     db = app.firestore();
+    window.addEventListener('offline', () => {
+      networkUnavailable = true;
+    });
+    window.addEventListener('online', () => {
+      networkUnavailable = false;
+      syncPendingForCurrentUser().catch(error => {
+        console.error('Could not start offline synchronization:', error);
+        dispatchOfflineStatus('sync-error');
+      });
+    });
   } catch (error) {
     console.error('Firebase initialization failed:', error);
     window.qdStoreError = error;

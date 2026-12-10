@@ -4,7 +4,8 @@
   "private": true,
   "description": "Qarz Daftari Firebase Hosting web application",
   "scripts": {
-    "check": "node --check firebase-config.js && node --check firebase-store.js && node --check app.js && node --check login.js"
+    "check": "node --check firebase-config.js && node --check firebase-store.js && node --check app.js && node --check login.js && node --check sw-register.js && node --check service-worker.js && node --check tests/offline-store.test.js",
+    "test:offline": "node --test tests/offline-store.test.js"
   },
   "engines": {
     "node": ">=20"

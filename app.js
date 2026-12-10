@@ -117,9 +117,9 @@
               body: { data: snapshot, version: dataVersion }
             });
             dataVersion = result.version;
-            return true;
+            return result.pending ? 'pending' : true;
           } catch (error) {
-            if (error.status === 409) {
+            if (error.status === 409 && error.code === 'firestore/version-conflict') {
               saveBlocked = true;
               try {
                 const latest = await apiRequest('/api/data');
@@ -141,7 +141,8 @@
 
       function saveWithToast(message) {
         return saveData().then(saved => {
-          if (saved) showToast(message);
+          if (saved === 'pending') showToast('Qurilmada saqlandi; internet qaytganda Firebase’ga yuboriladi.');
+          else if (saved) showToast(message);
           return saved;
         });
       }
@@ -341,6 +342,49 @@
           toast.classList.add('hidden');
         }, 3000);
       }
+
+      function setOfflineBanner(status, message) {
+        const banner = document.getElementById('offlineStatusBanner');
+        const content = document.getElementById('offlineStatusContent');
+        if (!banner || !content) return;
+        if (status === 'online' || status === 'synced') {
+          banner.classList.add('hidden');
+          return;
+        }
+        const styles = {
+          offline: 'bg-amber-50 border-amber-200 text-amber-900',
+          pending: 'bg-blue-50 border-blue-200 text-blue-900',
+          syncing: 'bg-sky-50 border-sky-200 text-sky-900',
+          conflict: 'bg-rose-50 border-rose-200 text-rose-900',
+          'sync-error': 'bg-rose-50 border-rose-200 text-rose-900',
+          'storage-error': 'bg-amber-50 border-amber-200 text-amber-900',
+          unavailable: 'bg-amber-50 border-amber-200 text-amber-900'
+        };
+        const messages = {
+          offline: 'Internet yo‘q. Daftar qurilmadagi nusxadan ochildi; kiritilgan o‘zgarishlar internet qaytganda yuboriladi.',
+          pending: 'O‘zgarishlar shu qurilmada saqlandi va Firebase’ga yuborish navbatida.',
+          syncing: 'Internet qaytdi. O‘zgarishlar Firebase bilan sinxronlanmoqda.',
+          conflict: 'Boshqa qurilmadagi o‘zgarish sabab avtomatik sinxronlash to‘xtadi. Bu qurilmadagi nusxa saqlangan; uni eksport qilib oling va ma’lumotni o‘chirmang.',
+          'sync-error': 'Sinxronlash amalga oshmadi. Offline nusxa qurilmada saqlangan; internetni tekshirib qayta urinib ko‘ring.',
+          'storage-error': 'Qurilmada offline nusxa saqlanmadi. Internet uzilsa, yangi o‘zgarishlar saqlanmasligi mumkin.',
+          unavailable: 'Bu brauzerda offline rejimni faollashtirib bo‘lmadi. Internet orqali ishlashda davom eting.'
+        };
+        content.className = `rounded-xl border px-4 py-3 text-sm ${styles[status] || styles['sync-error']}`;
+        content.textContent = message || messages[status] || messages['sync-error'];
+        banner.classList.remove('hidden');
+      }
+
+      window.addEventListener('offline', () => setOfflineBanner('offline'));
+      window.addEventListener('online', () => setOfflineBanner('syncing'));
+      window.addEventListener('qd-offline-status', event => {
+        const detail = event.detail || {};
+        if (detail.version !== undefined) dataVersion = Number(detail.version);
+        setOfflineBanner(detail.status, detail.message);
+        if (detail.status === 'synced' && sessionUser) {
+          showToast('Offline o‘zgarishlar Firebase’ga saqlandi.');
+        }
+      });
+      if (window.qdOfflineUnavailable) setOfflineBanner('unavailable');
 
       function copyToClipboard(text) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -946,6 +990,9 @@
         const result = payload || await apiRequest('/api/data');
         state.data = normalizeData(result.data);
         dataVersion = result.version;
+        if (result.conflict) setOfflineBanner('conflict');
+        else if (result.pending) setOfflineBanner('pending');
+        else if (result.offline) setOfflineBanner('offline');
         document.getElementById('currentUserName').textContent =
           `${user.name} · ${user.role === 'owner' ? 'Egasi' : 'Yordamchi'}`;
         document.getElementById('userSessionControls').classList.remove('hidden');
@@ -966,6 +1013,14 @@
           }
           await enterApp(session.user);
         } catch (error) {
+          if (String(error && error.code || '').startsWith('offline/')) {
+            const header = document.querySelector('header');
+            const main = document.querySelector('main');
+            if (header) header.classList.add('hidden');
+            if (main) main.classList.add('hidden');
+            setOfflineBanner('offline', error.message);
+            return;
+          }
           window.location.replace('/');
         }
       }

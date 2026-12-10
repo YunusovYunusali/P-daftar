@@ -11,6 +11,17 @@
     message.classList.toggle('hidden', !text);
   }
 
+  window.addEventListener('qd-offline-status', event => {
+    if (event.detail && event.detail.status === 'unavailable') {
+      showMessage('Bu brauzerda offline rejimni faollashtirib bo‘lmadi.');
+    } else if (event.detail && event.detail.status === 'storage-error') {
+      showMessage('Qurilmada offline nusxa saqlanmadi. Internet uzilsa, sayt ishlamasligi mumkin.');
+    }
+  });
+  if (window.qdOfflineUnavailable) {
+    showMessage('Bu brauzerda offline rejimni faollashtirib bo‘lmadi.');
+  }
+
   function selectView(view) {
     const registering = view === 'register';
     loginForm.classList.toggle('hidden', registering);

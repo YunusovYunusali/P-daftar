@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Qarz Daftari — Do'kon uchun nasiya boshqaruvi</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -51,6 +52,9 @@
       </div>
     </div>
   </header>
+  <div id="offlineStatusBanner" class="hidden mx-auto max-w-6xl w-full px-4 sm:px-6 pt-3" role="status" aria-live="polite">
+    <div id="offlineStatusContent" class="rounded-xl border px-4 py-3 text-sm"></div>
+  </div>
 
   <!-- Main Content -->
   <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 flex-1 space-y-5">
@@ -534,6 +538,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" defer></script>
   <script src="/firebase-config.js" defer></script>
   <script src="/firebase-store.js" defer></script>
+  <script src="/sw-register.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
