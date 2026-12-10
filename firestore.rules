@@ -1,0 +1,116 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function shopPath(shopId) {
+      return /databases/$(database)/documents/shops/$(shopId);
+    }
+
+    function hasActiveProfile() {
+      return signedIn()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.active == true;
+    }
+
+    function isMember(shopId) {
+      return hasActiveProfile()
+        && get(userPath(request.auth.uid)).data.shopId == shopId
+        && get(userPath(request.auth.uid)).data.role in ['owner', 'helper'];
+    }
+
+    function isOwner(shopId) {
+      return hasActiveProfile()
+        && get(userPath(request.auth.uid)).data.shopId == shopId
+        && get(userPath(request.auth.uid)).data.role == 'owner';
+    }
+
+    function validProfile(profile, uid) {
+      return profile.keys().hasOnly([
+          'uid', 'shopId', 'loginCode', 'name', 'phone', 'role', 'active', 'createdAt'
+        ])
+        && profile.uid == uid
+        && profile.shopId is string
+        && profile.loginCode is string
+        && profile.loginCode.matches('^[0-9]{5}$')
+        && profile.name is string
+        && profile.phone is string
+        && profile.role in ['owner', 'helper']
+        && profile.active is bool
+        && profile.createdAt is int;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn()
+        && (request.auth.uid == uid || isOwner(resource.data.shopId));
+
+      allow create: if signedIn()
+        && validProfile(request.resource.data, uid)
+        && (
+          (
+            request.auth.uid == uid
+            && request.resource.data.role == 'owner'
+            && request.resource.data.active == true
+            && request.auth.token.email == request.resource.data.loginCode + '@p-daftar.firebaseapp.com'
+            && getAfter(shopPath(request.resource.data.shopId)).data.ownerUid == uid
+          )
+          ||
+          (
+            request.resource.data.role == 'helper'
+            && request.resource.data.active == true
+            && isOwner(request.resource.data.shopId)
+          )
+        );
+
+      allow update: if isOwner(resource.data.shopId)
+        && resource.data.role == 'helper'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+        && request.resource.data.active is bool;
+
+      allow delete: if false;
+    }
+
+    match /shops/{shopId} {
+      allow read: if isMember(shopId);
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['ownerUid', 'data', 'version', 'createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.data is map
+        && request.resource.data.data.customers is list
+        && request.resource.data.version == 1
+        && request.resource.data.createdAt is int
+        && getAfter(userPath(request.auth.uid)).data.shopId == shopId
+        && getAfter(userPath(request.auth.uid)).data.role == 'owner';
+
+      allow update: if isMember(shopId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['data', 'version'])
+        && request.resource.data.data is map
+        && request.resource.data.data.customers is list
+        && request.resource.data.version == resource.data.version + 1
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if false;
+    }
+
+    match /system/{documentId} {
+      allow read: if signedIn() && documentId == 'registration';
+
+      allow create: if signedIn()
+        && documentId == 'registration'
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt is int
+        && getAfter(userPath(request.auth.uid)).data.role == 'owner';
+
+      allow update, delete: if false;
+    }
+  }
+}

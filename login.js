@@ -28,23 +28,6 @@
     showMessage('');
   }
 
-  async function sendRequest(path, body) {
-    const response = await fetch(path, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body)
-    });
-    let result;
-    try {
-      result = await response.json();
-    } catch {
-      throw new Error('Serverdan javob olib bo‘lmadi. Aloqani tekshiring.');
-    }
-    if (!response.ok) throw new Error(result.error || 'So‘rov bajarilmadi.');
-    return result;
-  }
-
   tabs.addEventListener('click', event => {
     const tab = event.target.closest('[data-auth-view]');
     if (tab) selectView(tab.dataset.authView);
@@ -56,11 +39,11 @@
     button.disabled = true;
     showMessage('');
     try {
-      await sendRequest('/api/login', {
-        login: document.getElementById('login').value.trim(),
-        password: document.getElementById('password').value
-      });
-      window.location.replace('/');
+      await window.qdStore.signIn(
+        document.getElementById('login').value.trim(),
+        document.getElementById('password').value
+      );
+      window.location.replace('/ledger.html');
     } catch (error) {
       showMessage(error.message);
     } finally {
@@ -91,7 +74,7 @@
         if (parsed && Array.isArray(parsed.customers)) data = { ...parsed, shopName };
       }
 
-      const result = await sendRequest('/api/setup', {
+      const result = await window.qdStore.registerShop({
         name: ownerName,
         phone: ownerPhone,
         shopName,
@@ -114,13 +97,16 @@
   });
 
   document.getElementById('btnContinue').addEventListener('click', () => {
-    window.location.replace('/');
+    window.location.replace('/ledger.html');
   });
 
-  fetch('/api/session', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-    .then(response => response.json())
-    .then(session => {
-      if (session.authenticated) window.location.replace('/');
-    })
-    .catch(() => showMessage('Server bilan bog‘lanib bo‘lmadi. Server ishlayotganini tekshiring.'));
+  if (window.qdStoreError) {
+    showMessage(window.qdStoreError.message);
+  } else {
+    window.qdStore.getSession()
+      .then(session => {
+        if (session.authenticated) window.location.replace('/ledger.html');
+      })
+      .catch(error => showMessage(error.message));
+  }
 })();

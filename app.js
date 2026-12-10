@@ -147,28 +147,15 @@
       }
 
       async function apiRequest(url, options) {
-        const requestOptions = {
-          method: options && options.method ? options.method : 'GET',
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' }
-        };
-        if (options && options.body !== undefined) {
-          requestOptions.headers['Content-Type'] = 'application/json';
-          requestOptions.body = JSON.stringify(options.body);
-        }
-        const response = await fetch(url, requestOptions);
-        if (response.status === 204) return null;
-        const payload = await response.json();
-        if (!response.ok) {
-          if (response.status === 401 && sessionUser) {
+        try {
+          return await window.qdStore.request(url, options || {});
+        } catch (error) {
+          if (error.status === 401 && sessionUser) {
             sessionUser = null;
-            window.location.replace('/login.html');
+            window.location.replace('/');
           }
-          const error = new Error(payload.error || 'Server so‘rovni bajara olmadi.');
-          error.status = response.status;
           throw error;
         }
-        return payload;
       }
 
       function normalizeData(data) {
@@ -974,19 +961,19 @@
         try {
           const session = await apiRequest('/api/session');
           if (!session.authenticated) {
-            window.location.replace('/login.html');
+            window.location.replace('/');
             return;
           }
           await enterApp(session.user);
         } catch (error) {
-          window.location.replace('/login.html');
+          window.location.replace('/');
         }
       }
 
       document.getElementById('btnLogout').addEventListener('click', async () => {
         try {
           await apiRequest('/api/logout', { method: 'POST' });
-          window.location.replace('/login.html');
+          window.location.replace('/');
         } catch (error) {
           showToast(error.message);
         }

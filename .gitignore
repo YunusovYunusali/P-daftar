@@ -3,3 +3,7 @@ node_modules/
 npm-debug.log*
 *-firebase-adminsdk-*.json
 firebase-service-account*.json
+*service-account*.json
+.firebase/
+firebase-debug.log
+firestore-debug.log

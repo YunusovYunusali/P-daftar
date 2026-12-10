@@ -1,29 +1,24 @@
 # Qarz Daftari
 
-Qarz Daftari is a Node.js web app that stores shop accounts and ledger data in Firebase Cloud Firestore. The shop owner and invited helpers use the same server-side ledger.
+Qarz Daftari is a static web app hosted by Firebase Hosting. Firebase Authentication handles sign-in, and Cloud Firestore stores shop accounts and ledger data. It does not use a Node.js server, Cloud Functions, or a Firebase service-account key.
 
-## Run locally
+## Firebase project setup
 
-1. Install Node.js 20 or newer and create a Firebase project with Cloud Firestore enabled.
-2. In Firebase project settings, create a service-account key and save its JSON securely.
-3. Set `FIREBASE_SERVICE_ACCOUNT` to the complete service-account JSON and `SESSION_SECRET` to a random secret of at least 32 characters.
-4. Run `npm install`, then `npm start`.
-5. Open `http://localhost:3000`. The provided `login.html` design is served first and offers sign-in and shop registration. Registration creates an isolated shop and owner account; only the first shop can import saved browser data automatically.
+1. Create a Firebase Web app in the `p-daftar` project.
+2. Copy its web configuration into `firebase-config.js`. This browser configuration is public; Firestore security rules protect the data.
+3. In Firebase Authentication, enable the Email/Password provider. The app maps each five-digit login to an internal Firebase email address; users still sign in with their five-digit code and phone number.
+4. Create the Cloud Firestore database in Production mode. `firestore.rules` restricts access to each shop and its owner/helpers.
 
-On Windows PowerShell, environment variables can be set for the current terminal with:
+## Deploy
+
+Install Node.js 20 or newer and the Firebase command-line tool, then run these commands from the project directory:
 
 ```powershell
-$env:SESSION_SECRET = "replace-with-a-random-secret-of-at-least-32-characters"
-$env:FIREBASE_SERVICE_ACCOUNT = Get-Content -Raw "C:\path\to\firebase-service-account.json"
-npm start
+npm install -g firebase-tools
+firebase login
+firebase deploy
 ```
 
-The owner and helpers receive a five-digit login. The phone number is the account's permanent password. Passwords are stored as salted scrypt hashes.
+The project is configured to deploy to the Firebase project `p-daftar`. The first deployment publishes the Hosting site and Firestore security rules. No Firebase service-account JSON is needed; do not upload one to this repository or the browser.
 
-Because the phone number is the permanent password, only invite people you trust and tell them to keep their login private. The server limits repeated login attempts.
-
-## Deploy to Render
-
-The `render.yaml` blueprint describes a free Oregon Node web service. It runs `npm install` / `npm run start`, checks `/healthz`, and deploys on commits. For a manual Web Service, use the same commands and add `NODE_ENV=production`, `FIREBASE_SERVICE_ACCOUNT` (the complete Firebase service-account JSON), and a random `SESSION_SECRET` of at least 32 characters. The Blueprint generates `SESSION_SECRET` automatically, but you still need to provide `FIREBASE_SERVICE_ACCOUNT`.
-
-The server uses the Firebase Admin SDK, so Firestore security rules do not protect requests made by this backend. Keep the service-account key secret and do not grant client-side Firestore access unless it is intentionally secured. Arrange backups before using this for important business records.
+Firebase Spark includes free Hosting, Authentication, and Firestore usage within their published limits. This app stores each shop's ledger in one Firestore document and stops saves before the document reaches Firestore's size limit; export old data regularly and remove old records if a shop's ledger grows large.
