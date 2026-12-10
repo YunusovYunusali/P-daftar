@@ -3,21 +3,36 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const express = require('express');
-const { Pool } = require('pg');
+const { cert, getApps, initializeApp } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
 const sessionSecret = process.env.SESSION_SECRET;
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL
-});
+const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
 
 if (!sessionSecret || sessionSecret.length < 32) {
   throw new Error('SESSION_SECRET must be set to a random value of at least 32 characters.');
 }
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL must be set.');
+if (!serviceAccountJson) {
+  throw new Error('FIREBASE_SERVICE_ACCOUNT must be set to the Firebase service-account JSON.');
 }
+
+let serviceAccount;
+try {
+  serviceAccount = JSON.parse(serviceAccountJson);
+} catch (error) {
+  throw new Error('FIREBASE_SERVICE_ACCOUNT must contain valid JSON.', { cause: error });
+}
+
+const firebaseApp = getApps()[0] || initializeApp({ credential: cert(serviceAccount) });
+const db = getFirestore(firebaseApp);
+const users = db.collection('users');
+const shops = db.collection('shops');
+const loginCodes = db.collection('loginCodes');
+const ledgerChunks = db.collection('ledgerChunks');
+const system = db.collection('system');
+const LEDGER_CHUNK_CHARS = 180000;
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -118,11 +133,8 @@ async function requireUser(req, res, next) {
   const session = verifySession(cookieValue(req, 'qd_session'));
   if (!session) return res.status(401).json({ error: 'Tizimga qayta kiring.' });
   try {
-    const result = await pool.query(
-      'SELECT id, shop_id, login_code, name, phone, role, active FROM users WHERE id = $1',
-      [session.userId]
-    );
-    const user = result.rows[0];
+    const snapshot = await users.doc(session.userId).get();
+    const user = snapshot.exists ? snapshot.data() : null;
     if (!user || !user.active) {
       clearSessionCookie(res);
       return res.status(401).json({ error: 'Hisob faol emas. Do‘kon egasiga murojaat qiling.' });
@@ -187,27 +199,53 @@ function validateData(data) {
   return Boolean(data && typeof data === 'object' && !Array.isArray(data) && Array.isArray(data.customers));
 }
 
-async function initializeDatabase() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS shops (
-      id UUID PRIMARY KEY,
-      data JSONB NOT NULL,
-      version BIGINT NOT NULL DEFAULT 1,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+function splitLedgerData(data) {
+  const serialized = JSON.stringify(data);
+  const chunks = [];
+  for (let start = 0; start < serialized.length;) {
+    let end = Math.min(start + LEDGER_CHUNK_CHARS, serialized.length);
+    const lastCodeUnit = serialized.charCodeAt(end - 1);
+    if (end < serialized.length && lastCodeUnit >= 0xD800 && lastCodeUnit <= 0xDBFF) {
+      end--;
+    }
+    chunks.push(serialized.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+function writeLedgerChunks(transaction, shopId, chunks, version, previousChunkCount = 0) {
+  for (let index = 0; index < chunks.length; index++) {
+    transaction.set(ledgerChunks.doc(`${shopId}_${index}`), { version, payload: chunks[index] });
+  }
+  for (let index = chunks.length; index < previousChunkCount; index++) {
+    transaction.delete(ledgerChunks.doc(`${shopId}_${index}`));
+  }
+}
+
+async function readShopLedger(shopId) {
+  return db.runTransaction(async transaction => {
+    const snapshot = await transaction.get(shops.doc(shopId));
+    if (!snapshot.exists) return null;
+    const shop = snapshot.data();
+    if (!Number.isSafeInteger(shop.chunkCount) || shop.chunkCount < 1) {
+      throw new Error(`Invalid ledger chunk count for shop ${shopId}.`);
+    }
+    const references = Array.from(
+      { length: shop.chunkCount },
+      (_, index) => ledgerChunks.doc(`${shopId}_${index}`)
     );
-    CREATE TABLE IF NOT EXISTS users (
-      id UUID PRIMARY KEY,
-      shop_id UUID NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
-      login_code CHAR(5) NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      phone TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('owner', 'helper')),
-      active BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    CREATE INDEX IF NOT EXISTS users_shop_id_idx ON users(shop_id);
-  `);
+    const chunkSnapshots = await transaction.getAll(...references);
+    if (chunkSnapshots.some(chunk => !chunk.exists || chunk.get('version') !== shop.version)) {
+      throw new Error(`Ledger chunks are inconsistent for shop ${shopId}.`);
+    }
+    const serialized = chunkSnapshots.map(chunk => chunk.get('payload')).join('');
+    return { data: JSON.parse(serialized), version: Number(shop.version) };
+  });
+}
+
+async function checkFirestoreConnection() {
+  await system.doc('health').get();
 }
 
 app.post('/api/setup', limitRegistrations, async (req, res, next) => {
@@ -218,53 +256,74 @@ app.post('/api/setup', limitRegistrations, async (req, res, next) => {
     return res.status(400).json({ error: 'Do‘kon nomi, ism, to‘g‘ri telefon raqami va ma’lumotlar talab qilinadi.' });
   }
 
-  const client = await pool.connect();
   try {
-    await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock($1)', [72819402]);
-    const existingShop = await client.query('SELECT 1 FROM shops LIMIT 1');
-    const shopId = crypto.randomUUID();
-    const userId = crypto.randomUUID();
-    let loginCode = '';
+    const passwordHash = await hashPassword(phoneDigits);
+    let created;
     for (let attempt = 0; attempt < 10; attempt++) {
-      const candidate = createLoginCode();
-      const existingLogin = await client.query('SELECT 1 FROM users WHERE login_code = $1', [candidate]);
-      if (!existingLogin.rowCount) {
-        loginCode = candidate;
-        break;
-      }
+      const loginCode = createLoginCode();
+      const shopId = crypto.randomUUID();
+      const userId = crypto.randomUUID();
+      const loginCodeRef = loginCodes.doc(loginCode);
+      const registrationRef = system.doc('registration');
+      const user = {
+        id: userId,
+        shopId,
+        loginCode,
+        name: name.trim(),
+        phone: phoneDigits,
+        passwordHash,
+        role: 'owner',
+        active: true,
+        createdAt: Date.now()
+      };
+      created = await db.runTransaction(async transaction => {
+        const [existingLogin, registration] = await Promise.all([
+          transaction.get(loginCodeRef),
+          transaction.get(registrationRef)
+        ]);
+        if (existingLogin.exists) return null;
+
+        const initialData = registration.exists
+          ? {
+              shopName: shopName.trim(),
+              shopPhone: '',
+              smsOverdueTemplate: "Hurmatli {name}, \"{shop}\" do'konidagi {amount} miqdordagi qarzingiz muddatiga amal qilinmagan.{dueDate} Iltimos, qarzni imkon qadar tezroq yopishga e'tibor qarating.{shopPhone} Rahmat!",
+              smsDueTemplate: "Assalomu alaykum, {name}. {shop} do'konidan joriy qarz qoldig'ingiz: {amount}.{dueDate} Imkon bo'lganda belgilangan muddatda to'lab qo'yishingizni so'raymiz.{shopPhone} Rahmat!",
+              customers: []
+            }
+          : { ...data, shopName: shopName.trim() };
+        const shopRef = shops.doc(shopId);
+        const userRef = users.doc(userId);
+        const chunks = splitLedgerData(initialData);
+        transaction.create(shopRef, { chunkCount: chunks.length, version: 1, createdAt: Date.now() });
+        writeLedgerChunks(transaction, shopId, chunks, 1);
+        transaction.create(userRef, user);
+        transaction.create(loginCodeRef, { userId });
+        if (!registration.exists) {
+          transaction.create(registrationRef, { createdAt: Date.now() });
+        }
+        return { user, initialData };
+      });
+      if (created) break;
     }
-    if (!loginCode) {
-      await client.query('ROLLBACK');
+
+    if (!created) {
       return res.status(503).json({ error: 'Yangi login yaratib bo‘lmadi. Qayta urinib ko‘ring.' });
     }
-    const passwordHash = await hashPassword(phoneDigits);
-    const initialData = existingShop.rowCount
-      ? {
-          shopName: shopName.trim(),
-          shopPhone: '',
-          smsOverdueTemplate: "Hurmatli {name}, \"{shop}\" do'konidagi {amount} miqdordagi qarzingiz muddatiga amal qilinmagan.{dueDate} Iltimos, qarzni imkon qadar tezroq yopishga e'tibor qarating.{shopPhone} Rahmat!",
-          smsDueTemplate: "Assalomu alaykum, {name}. {shop} do'konidan joriy qarz qoldig'ingiz: {amount}.{dueDate} Imkon bo'lganda belgilangan muddatda to'lab qo'yishingizni so'raymiz.{shopPhone} Rahmat!",
-          customers: []
-        }
-      : { ...data, shopName: shopName.trim() };
-    await client.query('INSERT INTO shops (id, data) VALUES ($1, $2)', [shopId, initialData]);
-    await client.query(
-      'INSERT INTO users (id, shop_id, login_code, name, phone, password_hash, role) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [userId, shopId, loginCode, name.trim(), phoneDigits, passwordHash, 'owner']
-    );
-    await client.query('COMMIT');
-    setSessionCookie(res, userId);
+    setSessionCookie(res, created.user.id);
     res.status(201).json({
-      user: { id: userId, login: loginCode, name: name.trim(), phone: phoneDigits, role: 'owner' },
-      data: initialData,
+      user: {
+        id: created.user.id,
+        login: created.user.loginCode,
+        name: created.user.name,
+        phone: created.user.phone,
+        role: created.user.role
+      },
+      data: created.initialData,
       version: 1
     });
   } catch (error) {
-    await client.query('ROLLBACK');
     next(error);
-  } finally {
-    client.release();
   }
 });
 
@@ -275,19 +334,18 @@ app.post('/api/login', limitLoginAttempts, async (req, res, next) => {
     return res.status(400).json({ error: '5 xonali login va telefon raqamidan iborat parolni kiriting.' });
   }
   try {
-    const result = await pool.query(
-      'SELECT id, shop_id, login_code, name, phone, password_hash, role, active FROM users WHERE login_code = $1',
-      [login]
-    );
-    const user = result.rows[0];
-    const valid = user && user.active && await verifyPassword(password, user.password_hash);
+    const loginSnapshot = await loginCodes.doc(login).get();
+    const userId = loginSnapshot.exists ? loginSnapshot.get('userId') : null;
+    const userSnapshot = userId ? await users.doc(userId).get() : null;
+    const user = userSnapshot && userSnapshot.exists ? userSnapshot.data() : null;
+    const valid = user && user.active && await verifyPassword(password, user.passwordHash);
     if (!valid) {
       recordLoginFailure(req);
       return res.status(401).json({ error: 'Login yoki parol noto‘g‘ri.' });
     }
     loginAttempts.delete(req.loginAttemptKey);
     setSessionCookie(res, user.id);
-    res.json({ user: { id: user.id, login: user.login_code, name: user.name, role: user.role } });
+    res.json({ user: { id: user.id, login: user.loginCode, name: user.name, role: user.role } });
   } catch (error) {
     next(error);
   }
@@ -302,18 +360,15 @@ app.get('/api/session', async (req, res, next) => {
   const session = verifySession(cookieValue(req, 'qd_session'));
   if (!session) return res.json({ authenticated: false });
   try {
-    const result = await pool.query(
-      'SELECT id, login_code, name, role, active FROM users WHERE id = $1',
-      [session.userId]
-    );
-    const user = result.rows[0];
+    const snapshot = await users.doc(session.userId).get();
+    const user = snapshot.exists ? snapshot.data() : null;
     if (!user || !user.active) {
       clearSessionCookie(res);
       return res.json({ authenticated: false });
     }
     res.json({
       authenticated: true,
-      user: { id: user.id, login: user.login_code, name: user.name, role: user.role }
+      user: { id: user.id, login: user.loginCode, name: user.name, role: user.role }
     });
   } catch (error) {
     next(error);
@@ -322,9 +377,9 @@ app.get('/api/session', async (req, res, next) => {
 
 app.get('/api/data', requireUser, async (req, res, next) => {
   try {
-    const result = await pool.query('SELECT data, version FROM shops WHERE id = $1', [req.user.shop_id]);
-    if (!result.rowCount) return res.status(404).json({ error: 'Do‘kon ma’lumoti topilmadi.' });
-    res.json({ data: result.rows[0].data, version: Number(result.rows[0].version) });
+    const shop = await readShopLedger(req.user.shopId);
+    if (!shop) return res.status(404).json({ error: 'Do‘kon ma’lumoti topilmadi.' });
+    res.json(shop);
   } catch (error) {
     next(error);
   }
@@ -336,14 +391,24 @@ app.put('/api/data', requireUser, async (req, res, next) => {
     return res.status(400).json({ error: 'Saqlanadigan ma’lumot formati noto‘g‘ri.' });
   }
   try {
-    const result = await pool.query(
-      'UPDATE shops SET data = $1, version = version + 1 WHERE id = $2 AND version = $3 RETURNING version',
-      [data, req.user.shop_id, Number(version)]
-    );
-    if (!result.rowCount) {
+    const chunks = splitLedgerData(data);
+    const shopRef = shops.doc(req.user.shopId);
+    const result = await db.runTransaction(async transaction => {
+      const snapshot = await transaction.get(shopRef);
+      if (!snapshot.exists) return { missing: true };
+      const shop = snapshot.data();
+      const currentVersion = Number(shop.version);
+      if (currentVersion !== Number(version)) return { conflict: true };
+      const nextVersion = currentVersion + 1;
+      transaction.update(shopRef, { chunkCount: chunks.length, version: nextVersion });
+      writeLedgerChunks(transaction, req.user.shopId, chunks, nextVersion, shop.chunkCount);
+      return { version: nextVersion };
+    });
+    if (result.missing) return res.status(404).json({ error: 'Do‘kon ma’lumoti topilmadi.' });
+    if (result.conflict) {
       return res.status(409).json({ error: 'Daftar boshqa foydalanuvchi tomonidan yangilangan. Sahifani yangilab qayta urinib ko‘ring.' });
     }
-    res.json({ version: Number(result.rows[0].version) });
+    res.json({ version: result.version });
   } catch (error) {
     next(error);
   }
@@ -351,11 +416,19 @@ app.put('/api/data', requireUser, async (req, res, next) => {
 
 app.get('/api/helpers', requireUser, requireOwner, async (req, res, next) => {
   try {
-    const result = await pool.query(
-      'SELECT id, login_code AS login, name, phone, active FROM users WHERE shop_id = $1 AND role = $2 ORDER BY created_at',
-      [req.user.shop_id, 'helper']
-    );
-    res.json({ helpers: result.rows });
+    const snapshot = await users.where('shopId', '==', req.user.shopId).get();
+    const helpers = snapshot.docs
+      .map(document => document.data())
+      .filter(user => user.role === 'helper')
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map(user => ({
+        id: user.id,
+        login: user.loginCode,
+        name: user.name,
+        phone: user.phone,
+        active: user.active
+      }));
+    res.json({ helpers });
   } catch (error) {
     next(error);
   }
@@ -372,19 +445,39 @@ app.post('/api/helpers', requireUser, requireOwner, async (req, res, next) => {
     let user;
     for (let attempt = 0; attempt < 10; attempt++) {
       const loginCode = createLoginCode();
-      try {
-        const result = await pool.query(
-          'INSERT INTO users (id, shop_id, login_code, name, phone, password_hash, role) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, login_code AS login, name, phone, active',
-          [crypto.randomUUID(), req.user.shop_id, loginCode, name.trim(), phoneDigits, passwordHash, 'helper']
-        );
-        user = result.rows[0];
-        break;
-      } catch (error) {
-        if (error.code !== '23505') throw error;
-      }
+      const userId = crypto.randomUUID();
+      const loginCodeRef = loginCodes.doc(loginCode);
+      user = await db.runTransaction(async transaction => {
+        const existingLogin = await transaction.get(loginCodeRef);
+        if (existingLogin.exists) return null;
+        const newUser = {
+          id: userId,
+          shopId: req.user.shopId,
+          loginCode,
+          name: name.trim(),
+          phone: phoneDigits,
+          passwordHash,
+          role: 'helper',
+          active: true,
+          createdAt: Date.now()
+        };
+        transaction.create(users.doc(userId), newUser);
+        transaction.create(loginCodeRef, { userId });
+        return newUser;
+      });
+      if (user) break;
     }
     if (!user) return res.status(503).json({ error: 'Yangi login yaratib bo‘lmadi. Qayta urinib ko‘ring.' });
-    res.status(201).json({ helper: user, password: phoneDigits });
+    res.status(201).json({
+      helper: {
+        id: user.id,
+        login: user.loginCode,
+        name: user.name,
+        phone: user.phone,
+        active: user.active
+      },
+      password: phoneDigits
+    });
   } catch (error) {
     next(error);
   }
@@ -395,12 +488,17 @@ app.patch('/api/helpers/:id', requireUser, requireOwner, async (req, res, next) 
     return res.status(400).json({ error: 'Hisob holati noto‘g‘ri.' });
   }
   try {
-    const result = await pool.query(
-      'UPDATE users SET active = $1 WHERE id = $2 AND shop_id = $3 AND role = $4 RETURNING id, active',
-      [req.body.active, req.params.id, req.user.shop_id, 'helper']
-    );
-    if (!result.rowCount) return res.status(404).json({ error: 'Yordamchi topilmadi.' });
-    res.json({ helper: result.rows[0] });
+    const helperRef = users.doc(req.params.id);
+    const helper = await db.runTransaction(async transaction => {
+      const snapshot = await transaction.get(helperRef);
+      if (!snapshot.exists) return null;
+      const user = snapshot.data();
+      if (user.shopId !== req.user.shopId || user.role !== 'helper') return null;
+      transaction.update(helperRef, { active: req.body.active });
+      return { id: user.id, active: req.body.active };
+    });
+    if (!helper) return res.status(404).json({ error: 'Yordamchi topilmadi.' });
+    res.json({ helper });
   } catch (error) {
     next(error);
   }
@@ -408,7 +506,7 @@ app.patch('/api/helpers/:id', requireUser, requireOwner, async (req, res, next) 
 
 app.get('/healthz', async (req, res, next) => {
   try {
-    await pool.query('SELECT 1');
+    await checkFirestoreConnection();
     res.status(200).json({ status: 'ok' });
   } catch (error) {
     next(error);
@@ -419,8 +517,8 @@ app.get(['/', '/index.html'], async (req, res, next) => {
   const session = verifySession(cookieValue(req, 'qd_session'));
   if (!session) return res.sendFile(path.join(__dirname, 'login.html'));
   try {
-    const result = await pool.query('SELECT active FROM users WHERE id = $1', [session.userId]);
-    if (!result.rows[0] || !result.rows[0].active) {
+    const snapshot = await users.doc(session.userId).get();
+    if (!snapshot.exists || !snapshot.get('active')) {
       clearSessionCookie(res);
       return res.sendFile(path.join(__dirname, 'login.html'));
     }
@@ -455,9 +553,9 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: 'Serverda xatolik yuz berdi.' });
 });
 
-initializeDatabase()
+checkFirestoreConnection()
   .then(() => app.listen(port, () => console.log(`Qarz Daftari server listening on ${port}`)))
   .catch(error => {
-    console.error('Database initialization failed:', error);
+    console.error('Firestore connection failed:', error);
     process.exitCode = 1;
   });

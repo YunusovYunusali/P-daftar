@@ -1,20 +1,20 @@
 # Qarz Daftari
 
-Qarz Daftari is a Node.js and PostgreSQL web app. The shop owner and invited helpers use the same server-side ledger.
+Qarz Daftari is a Node.js web app that stores shop accounts and ledger data in Firebase Cloud Firestore. The shop owner and invited helpers use the same server-side ledger.
 
 ## Run locally
 
-1. Install Node.js 20 or newer and PostgreSQL.
-2. Create a PostgreSQL database.
-3. Set `DATABASE_URL` to its connection string and `SESSION_SECRET` to a random secret of at least 32 characters.
+1. Install Node.js 20 or newer and create a Firebase project with Cloud Firestore enabled.
+2. In Firebase project settings, create a service-account key and save its JSON securely.
+3. Set `FIREBASE_SERVICE_ACCOUNT` to the complete service-account JSON and `SESSION_SECRET` to a random secret of at least 32 characters.
 4. Run `npm install`, then `npm start`.
 5. Open `http://localhost:3000`. The provided `login.html` design is served first and offers sign-in and shop registration. Registration creates an isolated shop and owner account; only the first shop can import saved browser data automatically.
 
 On Windows PowerShell, environment variables can be set for the current terminal with:
 
 ```powershell
-$env:DATABASE_URL = "postgres://user:password@localhost:5432/qarzdaftari"
 $env:SESSION_SECRET = "replace-with-a-random-secret-of-at-least-32-characters"
+$env:FIREBASE_SERVICE_ACCOUNT = Get-Content -Raw "C:\path\to\firebase-service-account.json"
 npm start
 ```
 
@@ -24,6 +24,6 @@ Because the phone number is the permanent password, only invite people you trust
 
 ## Deploy to Render
 
-The `render.yaml` blueprint describes a free Oregon Node web service and PostgreSQL database. It runs `npm install` / `npm run start`, checks `/healthz`, and deploys on commits. Create a new Blueprint from a dedicated Git repository containing this project. Keep `SESSION_SECRET` private and do not commit `.env` files.
+The `render.yaml` blueprint describes a free Oregon Node web service. It runs `npm install` / `npm run start`, checks `/healthz`, and deploys on commits. For a manual Web Service, use the same commands and add `NODE_ENV=production`, `FIREBASE_SERVICE_ACCOUNT` (the complete Firebase service-account JSON), and a random `SESSION_SECRET` of at least 32 characters. The Blueprint generates `SESSION_SECRET` automatically, but you still need to provide `FIREBASE_SERVICE_ACCOUNT`.
 
-Free Render resources may sleep or have limited/temporary database storage. Check Render's current plan limits and arrange backups before using this for important business records.
+The server uses the Firebase Admin SDK, so Firestore security rules do not protect requests made by this backend. Keep the service-account key secret and do not grant client-side Firestore access unless it is intentionally secured. Arrange backups before using this for important business records.
