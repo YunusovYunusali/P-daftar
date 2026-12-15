@@ -5,6 +5,7 @@
   let app;
   let auth;
   let db;
+  let authPersistencePromise;
   let authReadyPromise;
   let pendingSyncPromise;
   let networkUnavailable = false;
@@ -173,21 +174,32 @@
 
   function waitForAuth() {
     if (!authReadyPromise) {
-      authReadyPromise = new Promise((resolve, reject) => {
-        let unsubscribe = () => {};
-        unsubscribe = auth.onAuthStateChanged(
-          user => {
-            unsubscribe();
-            resolve(user);
-          },
-          error => {
-            unsubscribe();
-            reject(error);
-          }
-        );
-      });
+      authReadyPromise = (async () => {
+        await waitForLocalPersistence();
+        return new Promise((resolve, reject) => {
+          let unsubscribe = () => {};
+          unsubscribe = auth.onAuthStateChanged(
+            user => {
+              unsubscribe();
+              resolve(user);
+            },
+            error => {
+              unsubscribe();
+              reject(error);
+            }
+          );
+        });
+      })();
     }
     return authReadyPromise;
+  }
+
+  async function waitForLocalPersistence() {
+    try {
+      await authPersistencePromise;
+    } catch (error) {
+      throw translateError(error);
+    }
   }
 
   async function getProfile(uid) {
@@ -263,6 +275,7 @@
       throw makeError('5 xonali login va to‘g‘ri telefon raqamini kiriting.', 400, 'auth/invalid-input');
     }
     try {
+      await waitForLocalPersistence();
       const credential = await auth.signInWithEmailAndPassword(loginEmail(code), phone);
       const profile = await getProfile(credential.user.uid);
       if (!profile || !profile.active) {
@@ -277,6 +290,7 @@
 
   async function registerShop({ name, phone, shopName, data }) {
     ensureReady();
+    await waitForLocalPersistence();
     const ownerName = String(name || '').trim();
     const storeName = String(shopName || '').trim();
     const phoneDigits = normalizePhone(phone);
@@ -690,6 +704,10 @@
     }
     app = firebase.initializeApp(config);
     auth = app.auth();
+    authPersistencePromise = auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
+    authPersistencePromise.catch(error => {
+      console.error('Could not enable persistent sign-in:', error);
+    });
     db = app.firestore();
     window.addEventListener('offline', () => {
       networkUnavailable = true;

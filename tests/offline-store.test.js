@@ -80,6 +80,9 @@ function createHarness(shared) {
     async signOut() {
       this.currentUser = null;
     },
+    async setPersistence(persistence) {
+      this.persistence = persistence;
+    },
     async signInWithEmailAndPassword() {
       return { user: authUser };
     }
@@ -146,6 +149,7 @@ function createHarness(shared) {
   };
 
   const firebase = {
+    auth: { Auth: { Persistence: { LOCAL: 'local' } } },
     initializeApp(config) {
       return {
         options: config,
@@ -250,6 +254,7 @@ test('restoring a session uses its cached profile without a Firestore read', asy
   const session = await harness.window.qdStore.getSession();
 
   assert.equal(session.authenticated, true);
+  assert.equal(harness.auth.persistence, 'local');
   assert.equal(harness.profileReads, profileReads);
 });
 
