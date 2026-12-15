@@ -234,9 +234,14 @@
   async function getSession() {
     ensureReady();
     await waitForAuth();
-    if (!auth.currentUser) return { authenticated: false };
+    const authUser = auth.currentUser;
+    if (!authUser) return { authenticated: false };
     try {
-      const profile = await getProfile(auth.currentUser.uid);
+      const cachedProfile = readOfflineValue(localKey('profile', authUser.uid));
+      if (cachedProfile && cachedProfile.active) {
+        return { authenticated: true, user: publicUser(cachedProfile) };
+      }
+      const profile = await getProfile(authUser.uid);
       if (!profile || !profile.active) {
         await auth.signOut();
         return { authenticated: false };

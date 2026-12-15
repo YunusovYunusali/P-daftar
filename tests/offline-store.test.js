@@ -38,6 +38,7 @@ function createHarness(shared) {
   }
 
   const listeners = new Map();
+  let profileReads = 0;
   const localStorage = {
     getItem(key) {
       return storage.has(key) ? storage.get(key) : null;
@@ -97,7 +98,10 @@ function createHarness(shared) {
     return {
       collection,
       id,
-      get: async () => makeSnapshot(collection, id),
+      get: async () => {
+        if (collection === 'users') profileReads++;
+        return makeSnapshot(collection, id);
+      },
       async set(value) {
         collections[collection].set(id, clone(value));
       },
@@ -176,6 +180,9 @@ function createHarness(shared) {
     auth,
     collections,
     navigator,
+    get profileReads() {
+      return profileReads;
+    },
     storage,
     shared: { collections, storage },
     window,
@@ -233,6 +240,17 @@ test('loading the ledger returns the authenticated user with the data', async ()
     role: 'owner'
   });
   assert.equal(result.version, 4);
+});
+
+test('restoring a session uses its cached profile without a Firestore read', async () => {
+  const harness = createHarness();
+  await harness.window.qdStore.signIn('12345', '998901234567');
+  const profileReads = harness.profileReads;
+
+  const session = await harness.window.qdStore.getSession();
+
+  assert.equal(session.authenticated, true);
+  assert.equal(harness.profileReads, profileReads);
 });
 
 test('offline edits are kept locally when the cloud changed on another device', async () => {
