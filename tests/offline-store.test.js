@@ -221,6 +221,20 @@ test('offline edits stay local and sync when the connection returns', async () =
   assert.deepEqual(JSON.parse(JSON.stringify(synced.data)), offlineData);
 });
 
+test('loading the ledger returns the authenticated user with the data', async () => {
+  const harness = createHarness();
+
+  const result = await harness.window.qdStore.request('/api/data', {});
+
+  assert.deepEqual(JSON.parse(JSON.stringify(result.user)), {
+    id: 'owner-1',
+    login: '12345',
+    name: 'Do‘kon egasi',
+    role: 'owner'
+  });
+  assert.equal(result.version, 4);
+});
+
 test('offline edits are kept locally when the cloud changed on another device', async () => {
   const harness = createHarness();
   const loaded = await harness.load();

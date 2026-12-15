@@ -1039,12 +1039,8 @@
 
       async function initializeAuthentication() {
         try {
-          const session = await apiRequest('/api/session');
-          if (!session.authenticated) {
-            window.location.replace('/');
-            return;
-          }
-          await enterApp(session.user);
+          const result = await apiRequest('/api/data');
+          await enterApp(result.user, result);
         } catch (error) {
           if (String(error && error.code || '').startsWith('offline/')) {
             const header = document.querySelector('header');

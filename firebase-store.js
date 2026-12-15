@@ -351,6 +351,7 @@
     if (pending) {
       dispatchOfflineStatus(pending.conflict ? 'conflict' : 'pending');
       return {
+        user: publicUser(profile),
         data: pending.data,
         version: Number(pending.localVersion),
         pending: true,
@@ -365,7 +366,7 @@
         throw makeError('Bu qurilmada daftar nusxasi yo‘q. Internet bor paytda kirib, daftarni bir marta yuklab oling.', 503, 'offline/ledger-not-cached');
       }
       dispatchOfflineStatus('offline');
-      return { data: cached.data, version: Number(cached.version), offline: true };
+      return { user: publicUser(profile), data: cached.data, version: Number(cached.version), offline: true };
     }
 
     try {
@@ -375,13 +376,13 @@
       const version = Number(shop.version);
       const cached = cacheLedger(authUser.uid, profile.shopId, shop.data, version);
       dispatchOfflineStatus(cached ? 'online' : 'storage-error');
-      return { data: shop.data, version };
+      return { user: publicUser(profile), data: shop.data, version };
     } catch (error) {
       if (!isConnectivityError(error)) throw error;
       const cached = readOfflineValue(cacheKey);
       if (!cached) throw makeError('Internet bilan aloqa yo‘q va bu qurilmada daftar nusxasi saqlanmagan.', 503, 'offline/ledger-not-cached');
       dispatchOfflineStatus('offline');
-      return { data: cached.data, version: Number(cached.version), offline: true };
+      return { user: publicUser(profile), data: cached.data, version: Number(cached.version), offline: true };
     }
   }
 
