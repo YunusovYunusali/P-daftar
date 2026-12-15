@@ -1124,9 +1124,9 @@
       });
 
       // Event Listeners
-      document.getElementById('btnLogoHome').addEventListener('click', () => {
-        state.activeProfileCustomerId = null;
-        renderProfileView();
+      document.getElementById('btnLogoHome').addEventListener('click', async () => {
+        await saveQueue;
+        window.location.reload();
       });
 
       document.getElementById('btnBackToDashboard').addEventListener('click', () => {
