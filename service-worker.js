@@ -1,4 +1,4 @@
-const CACHE_NAME = 'qd-shell-v2';
+const CACHE_NAME = 'qd-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -14,30 +14,20 @@ const SHELL_ASSETS = [
   '/favicon.svg',
   '/manifest.webmanifest'
 ];
-const REMOTE_ASSETS = [
-  'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js',
-  'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js',
-  'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js',
-  'https://cdn.tailwindcss.com/3.4.17',
-  'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js',
-  'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
-  'https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&family=Manrope:wght@700;800&display=swap',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap'
-];
-
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
     await cache.addAll(SHELL_ASSETS);
-    await Promise.all(REMOTE_ASSETS.map(async url => {
-      try {
-        const request = new Request(url, { mode: 'no-cors' });
-        const response = await fetch(request);
-        await cache.put(request, response);
-      } catch (error) {
-        console.error('Offline copy could not cache a required library:', url, error);
+    const previousCaches = (await caches.keys())
+      .filter(name => name.startsWith('qd-shell-') && name !== CACHE_NAME);
+    for (const previousName of previousCaches) {
+      const previousCache = await caches.open(previousName);
+      for (const request of await previousCache.keys()) {
+        if (new URL(request.url).origin === self.location.origin) continue;
+        const response = await previousCache.match(request);
+        if (response) await cache.put(request, response);
       }
-    }));
+    }
     await self.skipWaiting();
   })());
 });
