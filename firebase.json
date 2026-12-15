@@ -8,7 +8,8 @@
       "**/node_modules/**",
       "**/*.json",
       "firestore.rules",
-      "README.md"
+      "README.md",
+      "privacy.html"
     ]
   },
   "firestore": {
