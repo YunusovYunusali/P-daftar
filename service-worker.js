@@ -1,4 +1,4 @@
-const CACHE_NAME = 'qd-shell-v5';
+const CACHE_NAME = 'qd-shell-v6';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   '/firebase-store.js',
   '/customer-utils.js',
   '/sw-register.js',
+  '/letter-q.png',
   '/favicon.svg',
   '/manifest.webmanifest'
 ];
